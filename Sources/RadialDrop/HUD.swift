@@ -42,19 +42,25 @@ final class HUD {
         label.stringValue = text
         spinner.isHidden = false
         spinner.startAnimation(nil)
-        let mouse = NSEvent.mouseLocation
-        panel.setFrameOrigin(NSPoint(x: mouse.x - 140, y: mouse.y - 90))
+        moveToMouse()
         panel.orderFrontRegardless()
     }
 
     func finish(_ text: String) {
+        pendingHide?.cancel()
         spinner.stopAnimation(nil)
         spinner.isHidden = true
         label.stringValue = text
+        if !panel.isVisible { moveToMouse() }
         panel.orderFrontRegardless()
 
         let work = DispatchWorkItem { [weak self] in self?.panel.orderOut(nil) }
         pendingHide = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    private func moveToMouse() {
+        let mouse = NSEvent.mouseLocation
+        panel.setFrameOrigin(NSPoint(x: mouse.x - 140, y: mouse.y - 90))
     }
 }

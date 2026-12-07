@@ -6,7 +6,9 @@ import AppKit
 /// draggingEntered / draggingUpdated / performDragOperation while the user
 /// drags files over it — that's how "drop onto a slice" works.
 final class WheelView: NSView {
-    var onDrop: ((WheelAction, [URL]) -> Void)?
+    var onRun: ((WheelAction, [URL]) -> Void)?
+    var onSwitchKind: ((WheelKind) -> Void)?
+    var onCancel: (() -> Void)?
 
     private var kind: WheelKind = .convert
     private var actions: [WheelAction] = []
@@ -142,9 +144,92 @@ final class WheelView: NSView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        runHighlighted()
+    }
+
+    @discardableResult
+    private func runHighlighted() -> Bool {
         guard let index = highlighted else { return false }
-        onDrop?(actions[index], files)
         highlighted = nil
+        onRun?(actions[index], files)
         return true
+    }
+
+    // MARK: - Keyboard mode
+
+    private var previousFlags: NSEvent.ModifierFlags = []
+    private static let wheelFlags: NSEvent.ModifierFlags = [.shift, .command, .control]
+
+    override var acceptsFirstResponder: Bool { true }
+
+    func highlightFirst() {
+        highlighted = actions.isEmpty ? nil : 0
+    }
+
+    /// Remember which modifiers are already held (from the hotkey itself),
+    /// so releasing them isn't mistaken for a tap.
+    func prepareForKeyboard() {
+        highlightFirst()
+        previousFlags = NSEvent.modifierFlags.intersection(Self.wheelFlags)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 124, 125: moveHighlight(by: 1)    // → ↓  clockwise
+        case 123, 126: moveHighlight(by: -1)   // ← ↑  counter-clockwise
+        case 36, 76: runHighlighted()          // Return, Enter
+        case 53: onCancel?()                   // Escape
+        default:
+            if let number = Int(event.charactersIgnoringModifiers ?? ""), number >= 1, number <= actions.count {
+                highlighted = number - 1
+                runHighlighted()
+            } else {
+                super.keyDown(with: event)
+            }
+        }
+    }
+
+    private func moveHighlight(by step: Int) {
+        guard !actions.isEmpty else { return }
+        let count = actions.count
+        let current = highlighted ?? (step > 0 ? -1 : 0)
+        highlighted = (current + step + count) % count
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(Self.wheelFlags)
+        let newlyPressed = flags.subtracting(previousFlags)
+        previousFlags = flags
+
+        if newlyPressed.contains(.shift) {
+            onSwitchKind?(.convert)
+        } else if newlyPressed.contains(.command) {
+            onSwitchKind?(.edit)
+        } else if newlyPressed.contains(.control) {
+            onSwitchKind?(.general)
+        }
+    }
+
+    // MARK: - Mouse (keyboard mode also supports hover + click)
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        highlighted = sliceIndex(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let index = sliceIndex(at: convert(event.locationInWindow, from: nil)) {
+            highlighted = index
+            runHighlighted()
+        } else {
+            onCancel?()
+        }
     }
 }

@@ -16,6 +16,8 @@
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>RadialDrop asks Finder which files are selected so it can open the wheel from the keyboard.</string>
     <key>LSUIElement</key>
     <true/>
 </dict>
