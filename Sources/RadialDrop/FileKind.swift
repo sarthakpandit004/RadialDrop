@@ -2,7 +2,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 enum FileKind {
-    case image, pdf, video, audio, other
+    case image, pdf, video, audio, document, other
 
     private static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "mkv", "webm", "avi"]
     private static let audioExtensions: Set<String> = ["mp3", "wav", "flac", "m4a", "ogg", "opus", "aac", "aiff", "aif"]
@@ -12,6 +12,7 @@ enum FileKind {
         let ext = url.pathExtension.lowercased()
         if videoExtensions.contains(ext) { return .video }
         if audioExtensions.contains(ext) { return .audio }
+        if DocumentFormat(fileExtension: ext) != nil, ext != "pdf" { return .document }
 
         let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType
             ?? UTType(filenameExtension: ext)

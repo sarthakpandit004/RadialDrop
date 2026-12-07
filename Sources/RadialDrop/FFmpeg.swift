@@ -5,19 +5,24 @@ import Foundation
 struct ExternalTool {
     static let ffmpeg = ExternalTool(name: "ffmpeg", baseArguments: ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"])
     static let cwebp = ExternalTool(name: "cwebp", baseArguments: ["-quiet"])
+    static let libreOffice = ExternalTool(
+        name: "LibreOffice",
+        baseArguments: ["--headless"],
+        extraPaths: ["/Applications/LibreOffice.app/Contents/MacOS/soffice"]
+    )
 
     let name: String
     let baseArguments: [String]
     let executable: URL?
 
-    init(name: String, baseArguments: [String]) {
+    init(name: String, baseArguments: [String], extraPaths: [String] = []) {
         self.name = name
         self.baseArguments = baseArguments
         let candidates = [
             Bundle.main.url(forResource: name, withExtension: nil)?.path,
             "/opt/homebrew/bin/\(name)",
             "/usr/local/bin/\(name)",
-        ].compactMap { $0 }
+        ].compactMap { $0 } + extraPaths
         executable = candidates
             .first { FileManager.default.isExecutableFile(atPath: $0) }
             .map { URL(fileURLWithPath: $0) }

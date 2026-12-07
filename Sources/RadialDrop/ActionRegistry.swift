@@ -37,13 +37,34 @@ enum ActionRegistry {
                                 work: .eachFile { [try await MediaTools.convert($0, to: format)] })
                 }
         }
+        if kinds == [.document] {
+            return DocumentFormat.allCases
+                .filter { !isCurrentFormat($0.extensions) }
+                .map { format in
+                    WheelAction(title: format.title, symbol: documentSymbol(format),
+                                work: .eachFile { [try await DocumentTools.convert($0, to: format)] })
+                }
+        }
         if kinds == [.pdf] {
             return [
+                WheelAction(title: "DOCX", symbol: documentSymbol(.docx),
+                            work: .eachFile { [try await DocumentTools.convert($0, to: .docx)] }),
+                WheelAction(title: "RTF", symbol: documentSymbol(.rtf),
+                            work: .eachFile { [try await DocumentTools.convert($0, to: .rtf)] }),
                 WheelAction(title: "PNG", symbol: "photo", work: .eachFile(PDFTools.toPNG)),
                 WheelAction(title: "TXT", symbol: "text.alignleft", work: .eachFile(PDFTools.toText)),
             ]
         }
         return []
+    }
+
+    private static func documentSymbol(_ format: DocumentFormat) -> String {
+        switch format {
+        case .pdf: return "doc.richtext"
+        case .txt: return "text.alignleft"
+        case .html: return "chevron.left.forwardslash.chevron.right"
+        default: return "doc.text"
+        }
     }
 
     private static func editActions(files: [URL], kinds: Set<FileKind>) -> [WheelAction] {

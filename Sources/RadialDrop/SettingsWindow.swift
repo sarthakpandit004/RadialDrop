@@ -57,6 +57,9 @@ private struct SettingsView: View {
             Section("Helper tools") {
                 LabeledContent("ffmpeg", value: ExternalTool.ffmpeg.isAvailable ? "Installed" : "Missing: brew install ffmpeg")
                 LabeledContent("cwebp", value: ExternalTool.cwebp.isAvailable ? "Installed" : "Missing: brew install webp")
+                LabeledContent("LibreOffice", value: ExternalTool.libreOffice.isAvailable
+                               ? "Installed (high-quality Word → PDF)"
+                               : "Optional: brew install --cask libreoffice")
             }
         }
         .formStyle(.grouped)
