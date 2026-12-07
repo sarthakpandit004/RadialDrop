@@ -47,8 +47,18 @@ enum ActionRegistry {
     }
 
     private static func editActions(files: [URL], kinds: Set<FileKind>) -> [WheelAction] {
+        let single = files.count == 1
+        let trim = WheelAction(title: "Trim", symbol: "timeline.selection", work: .immediate(Editors.trim))
+
         if kinds == [.image] {
-            return [
+            var actions: [WheelAction] = []
+            if single {
+                actions += [
+                    WheelAction(title: "Crop", symbol: "crop", work: .immediate(Editors.crop)),
+                    WheelAction(title: "Beautify", symbol: "sparkles", work: .immediate(Editors.beautify)),
+                ]
+            }
+            return actions + [
                 WheelAction(title: "Compress", symbol: "arrow.down.circle", work: .eachFile { [try ImageTools.compress($0)] }),
                 WheelAction(title: "Half Size", symbol: "arrow.down.right.and.arrow.up.left", work: .eachFile { [try ImageTools.halfSize($0)] }),
                 WheelAction(title: "Strip EXIF", symbol: "eye.slash", work: .eachFile { [try ImageTools.stripMetadata($0)] }),
@@ -59,15 +69,20 @@ enum ActionRegistry {
         if kinds == [.video] {
             let canEdit = files.allSatisfy { MediaTools.isNative($0) } || FFmpeg.isAvailable
             guard canEdit else { return [] }
-            return [
+            var actions = [
                 WheelAction(title: "Compress", symbol: "arrow.down.circle", work: .eachFile { [try await MediaTools.compressVideo($0)] }),
                 WheelAction(title: "Mute", symbol: "speaker.slash", work: .eachFile { [try await MediaTools.removeAudio($0)] }),
             ]
+            if single, MediaTools.canTrim(files[0]) { actions.insert(trim, at: 0) }
+            return actions
         }
-        if kinds == [.audio], FFmpeg.isAvailable {
-            return [
-                WheelAction(title: "Normalize", symbol: "waveform", work: .eachFile { [try await MediaTools.normalizeAudio($0)] }),
-            ]
+        if kinds == [.audio] {
+            var actions: [WheelAction] = []
+            if single, MediaTools.canTrim(files[0]) { actions.append(trim) }
+            if FFmpeg.isAvailable {
+                actions.append(WheelAction(title: "Normalize", symbol: "waveform", work: .eachFile { [try await MediaTools.normalizeAudio($0)] }))
+            }
+            return actions
         }
         if kinds == [.pdf] {
             var actions = [WheelAction(title: "Split", symbol: "scissors", work: .eachFile(PDFTools.splitPages))]

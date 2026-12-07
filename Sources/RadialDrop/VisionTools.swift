@@ -41,7 +41,7 @@ enum VisionTools {
 
     /// Pixelates faces and blacks out sensitive text, saving "name-redacted".
     static func redact(_ url: URL) throws -> [URL] {
-        let (image, sourceType) = try ImageTools.uprightImage(url, scale: 1)
+        let image = try ImageTools.uprightImage(url, scale: 1).image
         let size = CGSize(width: image.width, height: image.height)
 
         let faceRequest = VNDetectFaceRectanglesRequest()
@@ -81,13 +81,7 @@ enum VisionTools {
         }
 
         guard let result = context.makeImage() else { throw ToolError("Couldn't redact \(url.lastPathComponent)") }
-        // Some formats (e.g. WebP) can be read but not written by ImageIO; fall back to PNG.
-        let writable = CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []
-        let type = writable.contains(sourceType) ? sourceType : UTType.png.identifier
-        let ext = type == sourceType ? url.pathExtension : "png"
-        let output = FileNamer.output(for: url, ext: ext, suffix: "-redacted")
-        try ImageTools.write(result, properties: [kCGImageDestinationLossyCompressionQuality: 0.9], to: output, type: type)
-        return [output]
+        return [try ImageTools.saveEdited(result, from: url, suffix: "-redacted")]
     }
 
     private static func sensitiveTextBoxes(in image: CGImage) throws -> [CGRect] {

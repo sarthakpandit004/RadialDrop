@@ -18,7 +18,7 @@ enum ActionRunner {
         }
     }
 
-    private static func runInBackground(_ title: String, work: @escaping () async throws -> [URL]) {
+    static func runInBackground(_ title: String, work: @escaping () async throws -> [URL]) {
         HUD.shared.showProgress("\(title)…")
         Task.detached(priority: .userInitiated) {
             let message: String

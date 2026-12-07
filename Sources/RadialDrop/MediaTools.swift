@@ -107,12 +107,36 @@ enum MediaTools {
         return try await FFmpeg.convert(url, to: output, options: ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"])
     }
 
-    private static func export(_ asset: AVAsset, to output: URL, preset: String, fileType: AVFileType) async throws -> URL {
+    private static let trimmableByAVFoundation: [String: AVFileType] = ["mp4": .mp4, "m4v": .m4v, "mov": .mov, "m4a": .m4a]
+
+    /// The trim editor uses Apple's player, so the file must be playable natively.
+    static func canTrim(_ url: URL) -> Bool {
+        isNative(url) && (trimmableByAVFoundation[url.pathExtension.lowercased()] != nil || FFmpeg.isAvailable)
+    }
+
+    static func trim(_ url: URL, to range: CMTimeRange) async throws -> URL {
+        let ext = url.pathExtension.lowercased()
+        let output = FileNamer.output(for: url, ext: ext, suffix: "-trimmed")
+        if let fileType = trimmableByAVFoundation[ext] {
+            return try await export(AVURLAsset(url: url), to: output, preset: AVAssetExportPresetPassthrough,
+                                    fileType: fileType, timeRange: range)
+        }
+        // AVFoundation can't write MP3/WAV/AIFF, so cut those with ffmpeg (stream copy, no quality loss).
+        return try await FFmpeg.convert(url, to: output, options: [
+            "-ss", String(format: "%.3f", range.start.seconds),
+            "-to", String(format: "%.3f", range.end.seconds),
+            "-c", "copy",
+        ])
+    }
+
+    private static func export(_ asset: AVAsset, to output: URL, preset: String, fileType: AVFileType,
+                               timeRange: CMTimeRange? = nil) async throws -> URL {
         guard let session = AVAssetExportSession(asset: asset, presetName: preset) else {
             throw ToolError("Can't export this file")
         }
         session.outputURL = output
         session.outputFileType = fileType
+        if let timeRange { session.timeRange = timeRange }
         await session.export()
 
         guard session.status == .completed else {

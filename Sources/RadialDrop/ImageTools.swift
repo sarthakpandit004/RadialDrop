@@ -155,6 +155,18 @@ enum ImageTools {
 
     // MARK: - Building blocks
 
+    /// Saves an edited image next to the source, in the source's format when
+    /// ImageIO can write it (e.g. not WebP), otherwise as PNG.
+    static func saveEdited(_ image: CGImage, from source: URL, suffix: String, forcePNG: Bool = false) throws -> URL {
+        let sourceType = CGImageSourceCreateWithURL(source as CFURL, nil).flatMap { CGImageSourceGetType($0) as String? }
+        let writable = CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []
+        let keepsFormat = !forcePNG && sourceType.map(writable.contains) == true
+        let type = keepsFormat ? sourceType! : UTType.png.identifier
+        let output = FileNamer.output(for: source, ext: keepsFormat ? source.pathExtension : "png", suffix: suffix)
+        try write(image, properties: [kCGImageDestinationLossyCompressionQuality: 0.92], to: output, type: type)
+        return output
+    }
+
     struct LoadedImage {
         let image: CGImage
         let properties: [CFString: Any]

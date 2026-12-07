@@ -1,0 +1,117 @@
+import SwiftUI
+
+struct CropEditor: View {
+    enum Ratio: String, CaseIterable, Identifiable {
+        case original = "Original", square = "1:1", portrait = "4:5", wide = "16:9", tall = "9:16", classic = "4:3", photo = "3:2"
+
+        var id: String { rawValue }
+
+        func value(original: CGFloat) -> CGFloat {
+            switch self {
+            case .original: return original
+            case .square: return 1
+            case .portrait: return 4 / 5
+            case .wide: return 16 / 9
+            case .tall: return 9 / 16
+            case .classic: return 4 / 3
+            case .photo: return 3 / 2
+            }
+        }
+    }
+
+    let url: URL
+    let image: CGImage
+    let close: () -> Void
+
+    @State private var ratio: Ratio = .square
+    @State private var size: CGFloat = 1                    // 1 = biggest crop that fits
+    @State private var center = CGPoint(x: 0.5, y: 0.5)     // 0...1 across the image
+    @State private var dragStartCenter: CGPoint?
+
+    private var imageSize: CGSize { CGSize(width: image.width, height: image.height) }
+    private var displayScale: CGFloat { min(640 / imageSize.width, 440 / imageSize.height) }
+    private var displaySize: CGSize { CGSize(width: imageSize.width * displayScale, height: imageSize.height * displayScale) }
+
+    /// The crop in image pixels, origin top-left (the same convention as CGImage.cropping).
+    private var cropRect: CGRect {
+        let aspect = ratio.value(original: imageSize.width / imageSize.height)
+        let width = min(imageSize.width, imageSize.height * aspect) * size
+        let height = width / aspect
+        let x = min(max(center.x * imageSize.width - width / 2, 0), imageSize.width - width)
+        let y = min(max(center.y * imageSize.height - height / 2, 0), imageSize.height - height)
+        return CGRect(x: x, y: y, width: width, height: height)
+            .integral
+            .intersection(CGRect(origin: .zero, size: imageSize))
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Picker("Aspect ratio", selection: $ratio) {
+                ForEach(Ratio.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .frame(width: displaySize.width, height: displaySize.height)
+                .overlay { cropOverlay }
+
+            HStack {
+                Text("Size")
+                Slider(value: $size, in: 0.2...1)
+                Text("\(Int(cropRect.width)) × \(Int(cropRect.height))")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(width: 110, alignment: .trailing)
+            }
+
+            HStack {
+                Text("Drag the box to move it").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel", action: close).keyboardShortcut(.cancelAction)
+                Button("Save Copy", action: save).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 520)
+    }
+
+    /// Dims everything outside the crop box. Even-odd fill = "full rect minus the box".
+    private var cropOverlay: some View {
+        let rect = cropRect
+        let shown = CGRect(x: rect.minX * displayScale, y: rect.minY * displayScale,
+                           width: rect.width * displayScale, height: rect.height * displayScale)
+        return ZStack {
+            Path { path in
+                path.addRect(CGRect(origin: .zero, size: displaySize))
+                path.addRect(shown)
+            }
+            .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
+
+            Path { $0.addRect(shown) }.stroke(Color.white, lineWidth: 2)
+        }
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture()
+                .onChanged { value in
+                    if dragStartCenter == nil { dragStartCenter = center }
+                    let start = dragStartCenter ?? center
+                    center = CGPoint(
+                        x: min(max(start.x + value.translation.width / displaySize.width, 0), 1),
+                        y: min(max(start.y + value.translation.height / displaySize.height, 0), 1)
+                    )
+                }
+                .onEnded { _ in dragStartCenter = nil }
+        )
+    }
+
+    private func save() {
+        guard let cropped = image.cropping(to: cropRect) else { return }
+        let url = url
+        close()
+        ActionRunner.runInBackground("Cropping") {
+            [try ImageTools.saveEdited(cropped, from: url, suffix: "-cropped")]
+        }
+    }
+}
