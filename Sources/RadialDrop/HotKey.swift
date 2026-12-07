@@ -7,12 +7,13 @@ final class HotKey {
     private static var nextID: UInt32 = 1
     private static var isEventHandlerInstalled = false
 
+    private let id: UInt32
     private var reference: EventHotKeyRef?
 
     init(keyCode: Int, modifiers: Int, handler: @escaping () -> Void) {
         Self.installEventHandlerOnce()
 
-        let id = Self.nextID
+        id = Self.nextID
         Self.nextID += 1
         Self.handlers[id] = handler
 
@@ -22,6 +23,7 @@ final class HotKey {
 
     deinit {
         if let reference { UnregisterEventHotKey(reference) }
+        Self.handlers[id] = nil
     }
 
     private static func installEventHandlerOnce() {

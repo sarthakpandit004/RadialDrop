@@ -134,7 +134,7 @@ enum ImageTools {
     }
 
     /// Decodes the image with its rotation applied, optionally scaled down.
-    private static func uprightImage(_ url: URL, scale: Double) throws -> (image: CGImage, type: String) {
+    static func uprightImage(_ url: URL, scale: Double) throws -> (image: CGImage, type: String) {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let type = CGImageSourceGetType(source) as String?,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

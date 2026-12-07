@@ -158,7 +158,7 @@ final class WheelView: NSView {
     // MARK: - Keyboard mode
 
     private var previousFlags: NSEvent.ModifierFlags = []
-    private static let wheelFlags: NSEvent.ModifierFlags = [.shift, .command, .control]
+    private static let wheelFlags = Settings.allModifierFlags
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -201,12 +201,8 @@ final class WheelView: NSView {
         let newlyPressed = flags.subtracting(previousFlags)
         previousFlags = flags
 
-        if newlyPressed.contains(.shift) {
-            onSwitchKind?(.convert)
-        } else if newlyPressed.contains(.command) {
-            onSwitchKind?(.edit)
-        } else if newlyPressed.contains(.control) {
-            onSwitchKind?(.general)
+        if let kind = Settings.shared.wheelKind(forNewlyPressed: newlyPressed) {
+            onSwitchKind?(kind)
         }
     }
 

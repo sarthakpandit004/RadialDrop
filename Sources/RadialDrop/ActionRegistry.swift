@@ -52,6 +52,8 @@ enum ActionRegistry {
                 WheelAction(title: "Compress", symbol: "arrow.down.circle", work: .eachFile { [try ImageTools.compress($0)] }),
                 WheelAction(title: "Half Size", symbol: "arrow.down.right.and.arrow.up.left", work: .eachFile { [try ImageTools.halfSize($0)] }),
                 WheelAction(title: "Strip EXIF", symbol: "eye.slash", work: .eachFile { [try ImageTools.stripMetadata($0)] }),
+                WheelAction(title: "Get Text", symbol: "text.viewfinder", work: .eachFile(VisionTools.extractText)),
+                WheelAction(title: "Redact", symbol: "theatermasks", work: .eachFile(VisionTools.redact)),
             ]
         }
         if kinds == [.video] {

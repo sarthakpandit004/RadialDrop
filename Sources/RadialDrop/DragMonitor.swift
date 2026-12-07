@@ -20,7 +20,7 @@ final class DragMonitor {
     private var draggedFiles: [URL] = []
     private var previousFlags: NSEvent.ModifierFlags = []
 
-    private static let watchedFlags: NSEvent.ModifierFlags = [.shift, .command, .control]
+    private static let watchedFlags = Settings.allModifierFlags
 
     func start() {
         mouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
@@ -60,12 +60,8 @@ final class DragMonitor {
         let newlyPressed = flags.subtracting(previousFlags)
         previousFlags = flags
 
-        if newlyPressed.contains(.shift) {
-            onModifierTap?(.convert, draggedFiles)
-        } else if newlyPressed.contains(.command) {
-            onModifierTap?(.edit, draggedFiles)
-        } else if newlyPressed.contains(.control) {
-            onModifierTap?(.general, draggedFiles)
+        if let kind = Settings.shared.wheelKind(forNewlyPressed: newlyPressed) {
+            onModifierTap?(kind, draggedFiles)
         }
     }
 
