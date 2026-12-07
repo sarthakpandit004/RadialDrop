@@ -12,14 +12,29 @@ enum ActionRegistry {
     }
 
     private static func convertActions(files: [URL], kinds: Set<FileKind>) -> [WheelAction] {
+        let extensions = Set(files.map { $0.pathExtension.lowercased() })
+        // Hide the format the files are already in (when they all share one).
+        func isCurrentFormat(_ candidates: Set<String>) -> Bool {
+            extensions.count == 1 && candidates.contains(extensions.first!)
+        }
+
         if kinds == [.image] {
-            // Hide the format the files are already in (when they all share one).
-            let extensions = Set(files.map { $0.pathExtension.lowercased() })
             return ImageFormat.allCases
-                .filter { format in !(extensions.count == 1 && format.extensions.contains(extensions.first!)) }
+                .filter { $0.isAvailable && !isCurrentFormat($0.extensions) }
                 .map { format in
                     WheelAction(title: format.title, symbol: format == .pdf ? "doc.richtext" : "photo",
-                                work: .eachFile { [try ImageTools.convert($0, to: format)] })
+                                work: .eachFile { [try await ImageTools.convert($0, to: format)] })
+                }
+        }
+        if kinds == [.video] || kinds == [.audio] {
+            let targets = kinds == [.video] ? MediaFormat.videoTargets : MediaFormat.audioTargets
+            return targets
+                .filter { format in
+                    !isCurrentFormat([format.ext]) && files.allSatisfy { MediaTools.canConvert($0, to: format) }
+                }
+                .map { format in
+                    WheelAction(title: format.title, symbol: mediaSymbol(format),
+                                work: .eachFile { [try await MediaTools.convert($0, to: format)] })
                 }
         }
         if kinds == [.pdf] {
@@ -39,6 +54,19 @@ enum ActionRegistry {
                 WheelAction(title: "Strip EXIF", symbol: "eye.slash", work: .eachFile { [try ImageTools.stripMetadata($0)] }),
             ]
         }
+        if kinds == [.video] {
+            let canEdit = files.allSatisfy { MediaTools.isNative($0) } || FFmpeg.isAvailable
+            guard canEdit else { return [] }
+            return [
+                WheelAction(title: "Compress", symbol: "arrow.down.circle", work: .eachFile { [try await MediaTools.compressVideo($0)] }),
+                WheelAction(title: "Mute", symbol: "speaker.slash", work: .eachFile { [try await MediaTools.removeAudio($0)] }),
+            ]
+        }
+        if kinds == [.audio], FFmpeg.isAvailable {
+            return [
+                WheelAction(title: "Normalize", symbol: "waveform", work: .eachFile { [try await MediaTools.normalizeAudio($0)] }),
+            ]
+        }
         if kinds == [.pdf] {
             var actions = [WheelAction(title: "Split", symbol: "scissors", work: .eachFile(PDFTools.splitPages))]
             if files.count > 1 {
@@ -47,5 +75,10 @@ enum ActionRegistry {
             return actions
         }
         return []
+    }
+
+    private static func mediaSymbol(_ format: MediaFormat) -> String {
+        if format == .gif { return "photo.stack" }
+        return format.isAudioOnly ? "music.note" : "film"
     }
 }

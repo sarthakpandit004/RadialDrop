@@ -4,7 +4,7 @@ import PDFKit
 import UniformTypeIdentifiers
 
 enum ImageFormat: CaseIterable {
-    case jpeg, png, heic, tiff, gif, bmp, pdf
+    case jpeg, png, heic, webp, avif, tiff, gif, bmp, pdf
 
     var title: String { ext.uppercased() }
 
@@ -13,6 +13,8 @@ enum ImageFormat: CaseIterable {
         case .jpeg: return "jpg"
         case .png: return "png"
         case .heic: return "heic"
+        case .webp: return "webp"
+        case .avif: return "avif"
         case .tiff: return "tiff"
         case .gif: return "gif"
         case .bmp: return "bmp"
@@ -35,6 +37,8 @@ enum ImageFormat: CaseIterable {
         case .jpeg: return .jpeg
         case .png: return .png
         case .heic: return .heic
+        case .webp: return .webP
+        case .avif: return UTType("public.avif") ?? .image
         case .tiff: return .tiff
         case .gif: return .gif
         case .bmp: return .bmp
@@ -42,6 +46,16 @@ enum ImageFormat: CaseIterable {
         }
     }
 
+    /// macOS can read WebP and AVIF but not write them, so those need an outside encoder.
+    var externalTool: ExternalTool? {
+        switch self {
+        case .webp: return .cwebp
+        case .avif: return .ffmpeg
+        default: return nil
+        }
+    }
+
+    var isAvailable: Bool { externalTool?.isAvailable ?? true }
     var supportsTransparency: Bool { self != .jpeg && self != .bmp }
     var isLossy: Bool { self == .jpeg || self == .heic }
 }
@@ -49,9 +63,10 @@ enum ImageFormat: CaseIterable {
 /// Image work is done with ImageIO, Apple's built-in (hardware-accelerated) codec library.
 /// Reading: CGImageSource. Writing: CGImageDestination.
 enum ImageTools {
-    static func convert(_ url: URL, to format: ImageFormat) throws -> URL {
+    static func convert(_ url: URL, to format: ImageFormat) async throws -> URL {
         let output = FileNamer.output(for: url, ext: format.ext)
         if format == .pdf { return try makePDF(from: url, to: output) }
+        if format.externalTool != nil { return try await convertExternally(url, to: output, format: format) }
 
         let loaded = try load(url)
         var properties = loaded.properties  // keeps EXIF, orientation, etc.
@@ -87,6 +102,39 @@ enum ImageTools {
     }
 
     static func halfSize(_ url: URL) throws -> URL {
+        let (image, type) = try uprightImage(url, scale: 0.5)
+        let output = FileNamer.output(for: url, ext: url.pathExtension, suffix: "-half")
+        try write(image, properties: [kCGImageDestinationLossyCompressionQuality: 0.9], to: output, type: type)
+        return output
+    }
+
+    /// cwebp and ffmpeg can't read HEIC and ignore the EXIF rotation flag,
+    /// so we hand them an upright temporary PNG instead of the original.
+    private static func convertExternally(_ url: URL, to output: URL, format: ImageFormat) async throws -> URL {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try write(try uprightImage(url, scale: 1).image, properties: [:], to: temp, type: UTType.png.identifier)
+
+        switch format {
+        case .webp:
+            do {
+                try await ExternalTool.cwebp.run(["-q", "85", temp.path, "-o", output.path])
+            } catch {
+                try? FileManager.default.removeItem(at: output)
+                throw error
+            }
+            return output
+        default:
+            // AV1 video codec, single frame = AVIF. It needs even width and height.
+            return try await FFmpeg.convert(temp, to: output, options: [
+                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libsvtav1", "-crf", "30",
+                "-pix_fmt", "yuv420p", "-frames:v", "1",
+            ])
+        }
+    }
+
+    /// Decodes the image with its rotation applied, optionally scaled down.
+    private static func uprightImage(_ url: URL, scale: Double) throws -> (image: CGImage, type: String) {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let type = CGImageSourceGetType(source) as String?,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -97,14 +145,12 @@ enum ImageTools {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,  // bakes in the rotation
-            kCGImageSourceThumbnailMaxPixelSize: max(width, height) / 2,
+            kCGImageSourceThumbnailMaxPixelSize: Int(Double(max(width, height)) * scale),
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            throw ToolError("Couldn't resize \(url.lastPathComponent)")
+            throw ToolError("Couldn't decode \(url.lastPathComponent)")
         }
-        let output = FileNamer.output(for: url, ext: url.pathExtension, suffix: "-half")
-        try write(image, properties: [kCGImageDestinationLossyCompressionQuality: 0.9], to: output, type: type)
-        return output
+        return (image, type)
     }
 
     // MARK: - Building blocks

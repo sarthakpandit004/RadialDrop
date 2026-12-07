@@ -2,14 +2,24 @@ import Foundation
 import UniformTypeIdentifiers
 
 enum FileKind {
-    case image, pdf, other
+    case image, pdf, video, audio, other
+
+    private static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "mkv", "webm", "avi"]
+    private static let audioExtensions: Set<String> = ["mp3", "wav", "flac", "m4a", "ogg", "opus", "aac", "aiff", "aif"]
 
     static func of(_ url: URL) -> FileKind {
+        // Extensions first: macOS doesn't always know types like .mkv or .opus.
+        let ext = url.pathExtension.lowercased()
+        if videoExtensions.contains(ext) { return .video }
+        if audioExtensions.contains(ext) { return .audio }
+
         let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType
-            ?? UTType(filenameExtension: url.pathExtension)
+            ?? UTType(filenameExtension: ext)
         guard let type else { return .other }
         if type.conforms(to: .pdf) { return .pdf }
         if type.conforms(to: .image) { return .image }
+        if type.conforms(to: .movie) { return .video }
+        if type.conforms(to: .audio) { return .audio }
         return .other
     }
 }

@@ -4,9 +4,9 @@ import Foundation
 struct WheelAction {
     enum Work {
         /// Runs in the background once per file; returns the files it created.
-        case eachFile((URL) throws -> [URL])
+        case eachFile((URL) async throws -> [URL])
         /// Runs in the background once for the whole selection (e.g. merge PDFs).
-        case allFiles(([URL]) throws -> [URL])
+        case allFiles(([URL]) async throws -> [URL])
         /// Runs instantly on the main thread (e.g. copy path, AirDrop).
         case immediate(([URL]) -> Void)
     }
