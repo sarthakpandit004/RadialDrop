@@ -68,6 +68,24 @@ final class Settings: ObservableObject {
         didSet { defaults.set(hotKey.rawValue, forKey: "hotKey") }
     }
 
+    /// "Fit size" targets, in kilobytes and megabytes (1 MB = 1,000,000 bytes, like Finder).
+    static let imageTargetChoicesKB = [200, 500, 1000, 2000, 5000]
+    static let videoTargetChoicesMB = [8, 10, 16, 25, 50, 100]
+
+    @Published var imageTargetKB: Int {
+        didSet { defaults.set(imageTargetKB, forKey: "imageTargetKB") }
+    }
+    @Published var videoTargetMB: Int {
+        didSet { defaults.set(videoTargetMB, forKey: "videoTargetMB") }
+    }
+
+    var imageTargetBytes: Int64 { Int64(imageTargetKB) * 1000 }
+    var videoTargetBytes: Int64 { Int64(videoTargetMB) * 1_000_000 }
+
+    static func sizeLabel(kilobytes: Int) -> String {
+        kilobytes >= 1000 ? "\(kilobytes / 1000) MB" : "\(kilobytes) KB"
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         func load<T: RawRepresentable>(_ key: String, _ fallback: T) -> T where T.RawValue == String {
@@ -77,6 +95,8 @@ final class Settings: ObservableObject {
         editKey = load("key.edit", ModifierKey.command)
         generalKey = load("key.general", ModifierKey.control)
         hotKey = load("hotKey", HotKeyChoice.controlOptionSpace)
+        imageTargetKB = defaults.object(forKey: "imageTargetKB") as? Int ?? 1000
+        videoTargetMB = defaults.object(forKey: "videoTargetMB") as? Int ?? 25
     }
 
     func key(for kind: WheelKind) -> ModifierKey {

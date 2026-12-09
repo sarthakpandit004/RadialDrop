@@ -14,10 +14,19 @@ final class WheelView: NSView {
     private var actions: [WheelAction] = []
     private var files: [URL] = []
     private var highlighted: Int? {
-        didSet { if oldValue != highlighted { needsDisplay = true } }
+        didSet {
+            guard oldValue != highlighted else { return }
+            needsDisplay = true
+            requestEstimate()
+        }
     }
 
-    private let innerRadius: CGFloat = 55
+    private var originalSize: Int64?
+    private var estimates: [Int: Int64] = [:]    // slice index → predicted bytes
+    private var estimating: Set<Int> = []
+    private var generation = 0                  // bumps on reconfigure, so stale results are ignored
+
+    private let innerRadius: CGFloat = 60
     private var outerRadius: CGFloat { bounds.width / 2 - 10 }
     private var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
 
@@ -32,8 +41,34 @@ final class WheelView: NSView {
         self.kind = kind
         self.actions = actions
         self.files = files
+        generation += 1
+        estimates = [:]
+        estimating = []
+        originalSize = files.count == 1 ? SizeEstimator.fileSize(files[0]) : nil
         highlighted = nil
         needsDisplay = true
+    }
+
+    // MARK: - Size preview
+
+    private func requestEstimate() {
+        guard let index = highlighted, files.count == 1,
+              let estimate = actions[index].estimate,
+              estimates[index] == nil, !estimating.contains(index) else { return }
+
+        estimating.insert(index)
+        let file = files[0]
+        let requestGeneration = generation
+        Task { [weak self] in
+            // Heavy part off the main thread; the wheel stays smooth while it computes.
+            let bytes = await Task.detached(priority: .userInitiated) { await estimate(file) }.value
+            guard let self, self.generation == requestGeneration else { return }
+            self.estimating.remove(index)
+            if let bytes {
+                self.estimates[index] = bytes
+                self.needsDisplay = true
+            }
+        }
     }
 
     // MARK: - Geometry
@@ -113,7 +148,19 @@ final class WheelView: NSView {
             drawText("No actions", at: CGPoint(x: center.x, y: center.y + 7), size: 12, weight: .bold)
             drawText("for this file", at: CGPoint(x: center.x, y: center.y - 9), size: 10, weight: .regular)
         } else if let index = highlighted {
-            drawText(actions[index].title, at: center, size: 12, weight: .bold, color: kind.accentColor)
+            if let estimate = estimates[index] {
+                drawText(actions[index].title, at: CGPoint(x: center.x, y: center.y + 16), size: 12, weight: .bold, color: kind.accentColor)
+                let size = ByteCountFormatter.string(fromByteCount: estimate, countStyle: .file)
+                drawText("≈ \(size)", at: CGPoint(x: center.x, y: center.y), size: 12, weight: .semibold)
+                if let originalSize, originalSize > 0 {
+                    let change = Double(estimate - originalSize) / Double(originalSize) * 100
+                    let text = abs(change) < 1 ? "same size" : String(format: "%+.0f%%", change)
+                    drawText(text, at: CGPoint(x: center.x, y: center.y - 16), size: 11, weight: .bold,
+                             color: change <= 0 ? .systemGreen : .systemRed)
+                }
+            } else {
+                drawText(actions[index].title, at: center, size: 12, weight: .bold, color: kind.accentColor)
+            }
         } else {
             drawText(kind.title, at: CGPoint(x: center.x, y: center.y + 7), size: 13, weight: .bold, color: kind.accentColor)
             let count = files.count == 1 ? "1 file" : "\(files.count) files"

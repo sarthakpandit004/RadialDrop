@@ -101,6 +101,52 @@ enum MediaTools {
         return try await export(composition, to: output, preset: AVAssetExportPresetPassthrough, fileType: fileType)
     }
 
+    /// Re-encodes a video so the file lands just under `maxBytes`.
+    /// File size = bitrate × duration, so we work backwards from the size budget to a bitrate.
+    static func fitVideo(_ url: URL, maxBytes: Int64, label: String) async throws -> URL {
+        let originalSize = SizeEstimator.fileSize(url) ?? .max
+        guard originalSize > maxBytes else { throw ToolError("Already under \(label)") }
+
+        let seconds = try await duration(of: url)
+        let audioBitrate = 96_000.0
+        var totalBitrate = Double(maxBytes) * 8 * 0.94 / seconds  // 6% headroom for the container
+
+        for _ in 0..<3 {
+            let videoBitrate = totalBitrate - audioBitrate
+            guard videoBitrate >= 150_000 else { throw ToolError("Too long to fit under \(label)") }
+
+            // Fewer bits look better at a lower resolution.
+            let maxHeight = videoBitrate < 700_000 ? 480 : videoBitrate < 2_000_000 ? 720 : 1080
+            let kbps = Int(videoBitrate / 1000)
+            let output = FileNamer.output(for: url, ext: "mp4", suffix: "-\(label.replacingOccurrences(of: " ", with: ""))")
+            _ = try await FFmpeg.convert(url, to: output, options: [
+                "-vf", "scale=-2:'min(\(maxHeight),ih)'",
+                "-c:v", "libx264", "-preset", "medium",
+                "-b:v", "\(kbps)k", "-maxrate", "\(kbps)k", "-bufsize", "\(kbps * 2)k",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
+            ])
+
+            if let size = SizeEstimator.fileSize(output), size <= maxBytes { return output }
+            try? FileManager.default.removeItem(at: output)
+            totalBitrate *= 0.85  // encoder overshot: aim lower and retry
+        }
+        throw ToolError("Couldn't fit under \(label)")
+    }
+
+    static func duration(of url: URL) async throws -> Double {
+        if isNative(url) {
+            let seconds = try await AVURLAsset(url: url).load(.duration).seconds
+            if seconds.isFinite, seconds > 0 { return seconds }
+        }
+        let output = try await ExternalTool.ffprobe.run([
+            "-show_entries", "format=duration", "-of", "csv=p=0", url.path,
+        ])
+        guard let seconds = Double(output.trimmingCharacters(in: .whitespacesAndNewlines)), seconds > 0 else {
+            throw ToolError("Couldn't read the length of \(url.lastPathComponent)")
+        }
+        return seconds
+    }
+
     /// Evens out loudness to the streaming standard (-16 LUFS).
     static func normalizeAudio(_ url: URL) async throws -> URL {
         let output = FileNamer.output(for: url, ext: url.pathExtension, suffix: "-normalized")

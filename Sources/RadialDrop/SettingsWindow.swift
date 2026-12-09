@@ -40,6 +40,19 @@ private struct SettingsView: View {
                 Text("Start dragging files, then tap the key.").foregroundStyle(.secondary)
             }
 
+            Section {
+                Picker("Images", selection: $settings.imageTargetKB) {
+                    ForEach(Settings.imageTargetChoicesKB, id: \.self) { Text("Under \(Settings.sizeLabel(kilobytes: $0))").tag($0) }
+                }
+                Picker("Videos", selection: $settings.videoTargetMB) {
+                    ForEach(Settings.videoTargetChoicesMB, id: \.self) { Text("Under \($0) MB").tag($0) }
+                }
+            } header: {
+                Text("Fit size")
+            } footer: {
+                Text("Email ≈ 25 MB · WhatsApp ≈ 16 MB · Discord ≈ 10 MB").foregroundStyle(.secondary)
+            }
+
             Section("Keyboard") {
                 Picker("Open wheel for Finder selection", selection: $settings.hotKey) {
                     ForEach(HotKeyChoice.allCases) { Text($0.label).tag($0) }

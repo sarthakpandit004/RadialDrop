@@ -29,7 +29,7 @@ private final class WheelPanel: NSPanel {
 
 /// Owns the floating, see-through window that holds the wheel.
 final class WheelController {
-    static let size: CGFloat = 340
+    static let size: CGFloat = 380
 
     private lazy var panel: NSPanel = makePanel()
     private lazy var wheelView = WheelView(frame: NSRect(x: 0, y: 0, width: Self.size, height: Self.size))

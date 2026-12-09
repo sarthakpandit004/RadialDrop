@@ -4,6 +4,7 @@ import Foundation
 /// Apps launched from Finder don't see your shell's PATH, so we look in fixed locations.
 struct ExternalTool {
     static let ffmpeg = ExternalTool(name: "ffmpeg", baseArguments: ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"])
+    static let ffprobe = ExternalTool(name: "ffprobe", baseArguments: ["-v", "error"])
     static let cwebp = ExternalTool(name: "cwebp", baseArguments: ["-quiet"])
     static let libreOffice = ExternalTool(
         name: "LibreOffice",
@@ -30,20 +31,24 @@ struct ExternalTool {
 
     var isAvailable: Bool { executable != nil }
 
-    func run(_ arguments: [String]) async throws {
+    /// Runs the tool and returns what it printed (its standard output).
+    @discardableResult
+    func run(_ arguments: [String]) async throws -> String {
         guard let executable else { throw ToolError("\(name) isn't installed (brew install \(name))") }
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
             let process = Process()
             process.executableURL = executable
             process.arguments = baseArguments + arguments
             let errorPipe = Pipe()
+            let outputPipe = Pipe()
             process.standardError = errorPipe
-            process.standardOutput = FileHandle.nullDevice
+            process.standardOutput = outputPipe
 
             process.terminationHandler = { finished in
                 if finished.terminationStatus == 0 {
-                    continuation.resume()
+                    let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
+                    continuation.resume(returning: String(decoding: data, as: UTF8.self))
                 } else {
                     let data = errorPipe.fileHandleForReading.readDataToEndOfFile()
                     let lastLine = String(decoding: data, as: UTF8.self)

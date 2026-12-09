@@ -29,7 +29,9 @@ enum Editors {
     /// Open windows must be referenced somewhere or they'd be deallocated instantly.
     private static var openWindows: [NSWindow] = []
 
-    private static func present(title: String, content: (_ close: @escaping () -> Void) -> NSViewController) {
+    @discardableResult
+    static func present(title: String, onClose: (() -> Void)? = nil,
+                        content: (_ close: @escaping () -> Void) -> NSViewController) -> NSWindow {
         let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = title
         window.isReleasedWhenClosed = false
@@ -39,6 +41,7 @@ enum Editors {
 
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak window] _ in
             openWindows.removeAll { $0 === window }
+            onClose?()
         }
 
         // Slight delay: in keyboard mode the wheel just handed focus back to Finder,
@@ -47,6 +50,7 @@ enum Editors {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         }
+        return window
     }
 
     private static func loadImage(_ url: URL) -> CGImage? {

@@ -18,6 +18,8 @@
     <string>13.0</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>RadialDrop asks Finder which files are selected so it can open the wheel from the keyboard.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>RadialDrop shares files with phones on your Wi-Fi when you use "To Phone".</string>
     <key>LSUIElement</key>
     <true/>
 </dict>

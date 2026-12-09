@@ -31,6 +31,34 @@ enum VisionTools {
         return [output]
     }
 
+    // MARK: - Remove background
+
+    static var canRemoveBackground: Bool {
+        if #available(macOS 14, *) { return true }
+        return false
+    }
+
+    /// Cuts out the main subject (people, pets, objects) onto a transparent background.
+    static func removeBackground(_ url: URL) throws -> [URL] {
+        guard #available(macOS 14, *) else { throw ToolError("Needs macOS 14 or later") }
+
+        let image = try ImageTools.uprightImage(url, scale: 1).image
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        let handler = VNImageRequestHandler(cgImage: image)
+        try handler.perform([request])
+
+        guard let result = request.results?.first, !result.allInstances.isEmpty else {
+            throw ToolError("No clear subject found in \(url.lastPathComponent)")
+        }
+        // The full-size photo with everything except the subjects made transparent.
+        let buffer = try result.generateMaskedImage(ofInstances: result.allInstances, from: handler, croppedToInstancesExtent: false)
+        let masked = CIImage(cvPixelBuffer: buffer)
+        guard let cutout = CIContext().createCGImage(masked, from: masked.extent) else {
+            throw ToolError("Couldn't create the cutout")
+        }
+        return [try ImageTools.saveEdited(cutout, from: url, suffix: "-nobg", forcePNG: true)]
+    }
+
     // MARK: - Redaction
 
     /// Emails, and phone/card/account-like runs of 8+ digits and separators.

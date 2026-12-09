@@ -192,8 +192,62 @@ enum ImageTools {
         }
     }
 
+    /// Shrinks an image to JPEG under `maxBytes`, keeping as much quality and resolution as possible.
+    static func fitToSize(_ url: URL, maxBytes: Int64, label: String) throws -> URL {
+        let originalSize = SizeEstimator.fileSize(url) ?? .max
+        guard originalSize > maxBytes else { throw ToolError("Already under \(label)") }
+
+        let image = flattenOnWhite(try uprightImage(url, scale: 1).image)
+        var scale = 1.0
+        for _ in 0..<8 {
+            let candidate = scale < 1 ? resized(image, scale: scale) : image
+            // Binary search: each step halves the range of qualities still worth trying.
+            var low = 0.3, high = 0.95
+            var best: Data?
+            for _ in 0..<6 {
+                let quality = (low + high) / 2
+                guard let data = encode(candidate, type: UTType.jpeg.identifier, quality: quality) else { break }
+                if data.count <= maxBytes {
+                    best = data
+                    low = quality
+                } else {
+                    high = quality
+                }
+            }
+            if let best {
+                let output = FileNamer.output(for: url, ext: "jpg", suffix: "-\(label.replacingOccurrences(of: " ", with: ""))")
+                try best.write(to: output)
+                return output
+            }
+            scale *= 0.75  // even low quality was too big: shrink the picture and retry
+        }
+        throw ToolError("Couldn't get \(url.lastPathComponent) under \(label)")
+    }
+
+    /// Encodes to bytes in memory instead of a file.
+    static func encode(_ image: CGImage, type: String, quality: Double?) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, type as CFString, 1, nil) else { return nil }
+        var properties: [CFString: Any] = [:]
+        if let quality { properties[kCGImageDestinationLossyCompressionQuality] = quality }
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+
+    private static func resized(_ image: CGImage, scale: Double) -> CGImage {
+        let width = max(1, Int(Double(image.width) * scale))
+        let height = max(1, Int(Double(image.height) * scale))
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return image }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage() ?? image
+    }
+
     /// JPEG has no transparency; without this, transparent areas turn black.
-    private static func flattenOnWhite(_ image: CGImage) -> CGImage {
+    static func flattenOnWhite(_ image: CGImage) -> CGImage {
         switch image.alphaInfo {
         case .none, .noneSkipFirst, .noneSkipLast: return image
         default: break

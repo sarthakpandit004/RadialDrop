@@ -14,6 +14,8 @@ struct WheelAction {
     let title: String
     let symbol: String  // SF Symbol name
     let work: Work
+    /// Predicts the output size in bytes for one file, shown while hovering the slice.
+    var estimate: (@Sendable (URL) async -> Int64?)? = nil
 }
 
 struct ToolError: LocalizedError {
