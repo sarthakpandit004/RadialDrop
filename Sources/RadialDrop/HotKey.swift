@@ -35,7 +35,8 @@ final class HotKey {
             var hotKeyID = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
                               nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
-            HotKey.handlers[hotKeyID.id]?()
+            let handler = HotKey.handlers[hotKeyID.id]
+            DispatchQueue.main.async { handler?() }
             return noErr
         }, 1, &eventType, nil, nil)
     }

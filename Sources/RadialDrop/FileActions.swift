@@ -6,6 +6,7 @@ enum FileActions {
         WheelAction(title: "AirDrop", symbol: "dot.radiowaves.left.and.right", work: .immediate(airDrop)),
         WheelAction(title: "Float", symbol: "pin", work: .immediate(FloatingFileWindow.show)),
         WheelAction(title: "To Phone", symbol: "qrcode", work: .immediate(PhoneShare.share)),
+        WheelAction(title: "ZIP", symbol: "archivebox", work: .allFiles { try await ArchiveTools.zip($0) }),
         WheelAction(title: "Copy to…", symbol: "doc.on.doc", work: .immediate { copyOrMove($0, move: false) }),
         WheelAction(title: "Move to…", symbol: "folder", work: .immediate { copyOrMove($0, move: true) }),
         WheelAction(title: "Copy Path", symbol: "link", work: .immediate(copyPath)),

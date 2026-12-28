@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import PDFKit
 import UniformTypeIdentifiers
@@ -17,7 +18,7 @@ enum PDFTools {
             }
         }
         let output = FileNamer.output(for: url, ext: "txt")
-        try pages.joined(separator: "\n\n").write(to: output, atomically: true, encoding: .utf8)
+        try writeText(pages.joined(separator: "\n\n"), to: output)
         return [output]
     }
 
@@ -44,7 +45,7 @@ enum PDFTools {
             let single = PDFDocument()
             single.insert(page, at: 0)
             let output = FileNamer.output(for: url, ext: "pdf", suffix: "-page\(index + 1)")
-            guard single.write(to: output) else { throw ToolError("Couldn't save \(output.lastPathComponent)") }
+            try writePDF(single, to: output)
             outputs.append(output)
         }
         return outputs
@@ -61,8 +62,46 @@ enum PDFTools {
             }
         }
         let output = FileNamer.available(urls[0].deletingLastPathComponent().appendingPathComponent("Merged.pdf"))
-        guard merged.write(to: output) else { throw ToolError("Couldn't save Merged.pdf") }
+        try writePDF(merged, to: output)
         return [output]
+    }
+
+    /// Rebuilds the PDF from page images so large scans and photo-heavy files get smaller.
+    static func compress(_ url: URL, label: String = "compressed") throws -> URL {
+        let document = try open(url)
+        let compressed = PDFDocument()
+        for index in 0..<document.pageCount {
+            try JobControl.shared.throwIfCancelled()
+            guard let page = document.page(at: index), let image = render(page, scale: 1.4) else { continue }
+            guard let data = ImageTools.encode(ImageTools.flattenOnWhite(image), type: UTType.jpeg.identifier, quality: 0.55),
+                  let jpeg = NSImage(data: data),
+                  let rebuilt = PDFPage(image: jpeg) else { continue }
+            compressed.insert(rebuilt, at: compressed.pageCount)
+        }
+        guard compressed.pageCount > 0 else { throw ToolError("Couldn't compress \(url.lastPathComponent)") }
+
+        let output = FileNamer.output(for: url, ext: "pdf", suffix: "-\(label.replacingOccurrences(of: " ", with: ""))")
+        try writePDF(compressed, to: output)
+        if let original = SizeEstimator.fileSize(url), let result = SizeEstimator.fileSize(output), result >= original {
+            try? FileManager.default.removeItem(at: output)
+            throw ToolError("\(url.lastPathComponent) is already compact")
+        }
+        return output
+    }
+
+    private static func writePDF(_ document: PDFDocument, to output: URL) throws {
+        let temporary = SafeWrite.temporaryURL(near: output)
+        guard document.write(to: temporary) else {
+            SafeWrite.removeIfPresent(temporary)
+            throw ToolError("Couldn't save \(output.lastPathComponent)")
+        }
+        try SafeWrite.commit(temporary: temporary, to: output)
+    }
+
+    private static func writeText(_ text: String, to output: URL) throws {
+        let temporary = SafeWrite.temporaryURL(near: output)
+        try text.write(to: temporary, atomically: true, encoding: .utf8)
+        try SafeWrite.commit(temporary: temporary, to: output)
     }
 
     static func render(_ page: PDFPage, scale: CGFloat) -> CGImage? {

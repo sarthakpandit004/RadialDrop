@@ -36,6 +36,7 @@ enum Editors {
         window.title = title
         window.isReleasedWhenClosed = false
         window.contentViewController = content({ [weak window] in window?.close() })
+        RD.applyWindowChrome(window)
         window.center()
         openWindows.append(window)
 

@@ -8,6 +8,20 @@ enum ImageFormat: CaseIterable {
 
     var title: String { ext.uppercased() }
 
+    var symbol: String {
+        switch self {
+        case .jpeg: return "photo"
+        case .png: return "photo.on.rectangle"
+        case .heic: return "livephoto"
+        case .webp: return "photo.stack"
+        case .avif: return "photo.circle"
+        case .tiff: return "rectangle.on.rectangle"
+        case .gif: return "square.stack.3d.down.right"
+        case .bmp: return "square.grid.3x3"
+        case .pdf: return "doc.richtext"
+        }
+    }
+
     var ext: String {
         switch self {
         case .jpeg: return "jpg"
@@ -98,7 +112,24 @@ enum ImageTools {
         }
         let output = FileNamer.output(for: url, ext: url.pathExtension, suffix: "-clean")
         try write(loaded.image, properties: properties, to: output, type: loaded.type)
+        SafeWrite.preserveDates(from: url, to: output)
         return output
+    }
+
+    /// Rewrites a RadialDrop output in place. Never call this on a user's original.
+    static func stripMetadataInPlace(_ url: URL) throws {
+        let loaded = try load(url)
+        let writable = CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []
+        // ImageIO cannot rewrite WebP/AVIF; those encoders already omit camera metadata.
+        guard writable.contains(loaded.type) else { return }
+        var properties: [CFString: Any] = [:]
+        if let orientation = loaded.properties[kCGImagePropertyOrientation] {
+            properties[kCGImagePropertyOrientation] = orientation
+        }
+        let temporary = SafeWrite.temporaryURL(near: url).appendingPathExtension(url.pathExtension)
+        try write(loaded.image, properties: properties, to: temporary, type: loaded.type, atomically: false)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: temporary, to: url)
     }
 
     static func halfSize(_ url: URL) throws -> URL {
@@ -113,14 +144,16 @@ enum ImageTools {
     private static func convertExternally(_ url: URL, to output: URL, format: ImageFormat) async throws -> URL {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: temp) }
-        try write(try uprightImage(url, scale: 1).image, properties: [:], to: temp, type: UTType.png.identifier)
+        try write(try uprightImage(url, scale: 1).image, properties: [:], to: temp, type: UTType.png.identifier, atomically: false)
 
         switch format {
         case .webp:
+            let temporary = SafeWrite.temporaryURL(near: output)
             do {
-                try await ExternalTool.cwebp.run(["-q", "85", temp.path, "-o", output.path])
+                try await ExternalTool.cwebp.run(["-q", "85", temp.path, "-o", temporary.path])
+                try SafeWrite.commit(temporary: temporary, to: output)
             } catch {
-                try? FileManager.default.removeItem(at: output)
+                SafeWrite.removeIfPresent(temporary)
                 throw error
             }
             return output
@@ -182,13 +215,23 @@ enum ImageTools {
         return LoadedImage(image: image, properties: properties, type: type)
     }
 
-    static func write(_ image: CGImage, properties: [CFString: Any], to url: URL, type: String) throws {
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type as CFString, 1, nil) else {
+    static func write(_ image: CGImage, properties: [CFString: Any], to url: URL, type: String, atomically: Bool = true) throws {
+        let destinationURL = atomically ? SafeWrite.temporaryURL(near: url) : url
+        guard let destination = CGImageDestinationCreateWithURL(destinationURL as CFURL, type as CFString, 1, nil) else {
             throw ToolError("Can't write .\(url.pathExtension) files")
         }
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
+            SafeWrite.removeIfPresent(destinationURL)
             throw ToolError("Couldn't save \(url.lastPathComponent)")
+        }
+        if atomically {
+            do {
+                try SafeWrite.commit(temporary: destinationURL, to: url)
+            } catch {
+                SafeWrite.removeIfPresent(destinationURL)
+                throw error
+            }
         }
     }
 
@@ -202,7 +245,7 @@ enum ImageTools {
         for _ in 0..<8 {
             let candidate = scale < 1 ? resized(image, scale: scale) : image
             // Binary search: each step halves the range of qualities still worth trying.
-            var low = 0.3, high = 0.95
+                var low = 0.45, high = 0.95
             var best: Data?
             for _ in 0..<6 {
                 let quality = (low + high) / 2
@@ -216,10 +259,20 @@ enum ImageTools {
             }
             if let best {
                 let output = FileNamer.output(for: url, ext: "jpg", suffix: "-\(label.replacingOccurrences(of: " ", with: ""))")
-                try best.write(to: output)
+                let temporary = SafeWrite.temporaryURL(near: output)
+                do {
+                    try best.write(to: temporary)
+                    try SafeWrite.commit(temporary: temporary, to: output)
+                } catch {
+                    SafeWrite.removeIfPresent(temporary)
+                    throw error
+                }
                 return output
             }
             scale *= 0.75  // even low quality was too big: shrink the picture and retry
+            if scale < 0.5 {
+                throw ToolError("Can't fit under \(label) without making \(url.lastPathComponent) too small or low quality")
+            }
         }
         throw ToolError("Couldn't get \(url.lastPathComponent) under \(label)")
     }
@@ -269,7 +322,12 @@ enum ImageTools {
         }
         let document = PDFDocument()
         document.insert(page, at: 0)
-        guard document.write(to: output) else { throw ToolError("Couldn't save \(output.lastPathComponent)") }
+        let temporary = SafeWrite.temporaryURL(near: output)
+        guard document.write(to: temporary) else {
+            SafeWrite.removeIfPresent(temporary)
+            throw ToolError("Couldn't save \(output.lastPathComponent)")
+        }
+        try SafeWrite.commit(temporary: temporary, to: output)
         return output
     }
 }

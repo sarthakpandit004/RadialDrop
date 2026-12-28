@@ -19,18 +19,24 @@ final class DragMonitor {
     private var changeCountAtMouseDown = 0
     private var draggedFiles: [URL] = []
     private var previousFlags: NSEvent.ModifierFlags = []
+    private var ticksWithoutDrag = 0
 
     private static let watchedFlags = Settings.allModifierFlags
+    static var isHealthy = false
 
-    func start() {
+    @discardableResult
+    func start() -> Bool {
         mouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
             self?.mouseWentDown()
         }
+        Self.isHealthy = mouseDownMonitor != nil
+        return Self.isHealthy
     }
 
     private func mouseWentDown() {
         changeCountAtMouseDown = dragPasteboard.changeCount
         draggedFiles = []
+        ticksWithoutDrag = 0
         previousFlags = NSEvent.modifierFlags.intersection(Self.watchedFlags)
 
         timer?.invalidate()
@@ -54,7 +60,15 @@ final class DragMonitor {
         if draggedFiles.isEmpty, dragPasteboard.changeCount != changeCountAtMouseDown {
             draggedFiles = readDraggedFiles()
         }
-        guard !draggedFiles.isEmpty else { return }
+        if draggedFiles.isEmpty {
+            ticksWithoutDrag += 1
+            // A click that never becomes a file drag should not keep a 60 Hz timer alive.
+            if ticksWithoutDrag > 300 {
+                timer?.invalidate()
+                timer = nil
+            }
+            return
+        }
 
         let flags = NSEvent.modifierFlags.intersection(Self.watchedFlags)
         let newlyPressed = flags.subtracting(previousFlags)

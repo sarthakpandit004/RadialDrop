@@ -36,8 +36,17 @@ enum DocumentFormat: String, CaseIterable {
 /// - LibreOffice (if installed): a full office suite run without a window; keeps tables, images and layout.
 /// - Apple's text system: built in, great for text and basic formatting, simplifies complex layouts.
 enum DocumentTools {
+    static func isOfficeFile(_ url: URL) -> Bool {
+        FileKind.officeExtensions.contains(url.pathExtension.lowercased())
+    }
+
     static func convert(_ url: URL, to format: DocumentFormat) async throws -> URL {
         let output = FileNamer.output(for: url, ext: format.rawValue)
+        if isOfficeFile(url) {
+            guard format == .pdf else { throw ToolError("Spreadsheets and slides convert to PDF") }
+            guard ExternalTool.libreOffice.isAvailable else { throw ToolError("LibreOffice is required to convert this file") }
+            return try await convertWithLibreOffice(url, to: format, output: output)
+        }
         let source = DocumentFormat(fileExtension: url.pathExtension)
 
         // LibreOffice is great at Word → PDF but poor at PDF → Word, so PDFs always use Apple's engine.
@@ -52,7 +61,9 @@ enum DocumentTools {
             var attributes: [NSAttributedString.DocumentAttributeKey: Any] = [.documentType: type]
             if format == .txt || format == .html { attributes[.characterEncoding] = String.Encoding.utf8.rawValue }
             let data = try text.data(from: NSRange(location: 0, length: text.length), documentAttributes: attributes)
-            try data.write(to: output)
+            let temporary = SafeWrite.temporaryURL(near: output)
+            try data.write(to: temporary)
+            try SafeWrite.commit(temporary: temporary, to: output)
         }
         return output
     }
@@ -128,7 +139,8 @@ enum DocumentTools {
         }
 
         var mediaBox = CGRect(origin: .zero, size: pageSize)
-        guard let pdf = CGContext(output as CFURL, mediaBox: &mediaBox, nil) else {
+        let temporary = SafeWrite.temporaryURL(near: output)
+        guard let pdf = CGContext(temporary as CFURL, mediaBox: &mediaBox, nil) else {
             throw ToolError("Couldn't create \(output.lastPathComponent)")
         }
 
@@ -151,6 +163,12 @@ enum DocumentTools {
             pdf.endPDFPage()
         }
         pdf.closePDF()
+        do {
+            try SafeWrite.commit(temporary: temporary, to: output)
+        } catch {
+            SafeWrite.removeIfPresent(temporary)
+            throw error
+        }
     }
 
     // MARK: - LibreOffice
@@ -162,9 +180,10 @@ enum DocumentTools {
         defer { try? fileManager.removeItem(at: workDir) }
 
         // A private profile lets this work even while you have LibreOffice open.
-        let profile = fileManager.temporaryDirectory.appendingPathComponent("radialdrop-libreoffice-profile")
+        let profile = workDir.appendingPathComponent("profile")
+        try fileManager.createDirectory(at: profile, withIntermediateDirectories: true)
         try await ExternalTool.libreOffice.run([
-            "-env:UserInstallation=\(profile.absoluteString)",
+            "-env:UserInstallation=\(profile.absoluteURL.absoluteString)",
             "--convert-to", format.rawValue,
             "--outdir", workDir.path,
             url.path,

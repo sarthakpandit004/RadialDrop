@@ -20,10 +20,47 @@ final class TrimEditor: NSViewController {
 
     override func loadView() {
         let isVideo = FileKind.of(url) == .video
-        playerView.frame = NSRect(x: 0, y: 0, width: 720, height: isVideo ? 450 : 140)
+        let size = NSSize(width: 720, height: isVideo ? 520 : 220)
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        container.wantsLayer = true
+
+        let eyebrow = NSTextField(labelWithString: "EDIT")
+        eyebrow.font = RD.font(10, .semibold)
+        eyebrow.textColor = RD.ember
+        eyebrow.frame = NSRect(x: 20, y: size.height - 28, width: 80, height: 14)
+
+        let title = NSTextField(labelWithString: isVideo ? "Trim Video" : "Trim Audio")
+        title.font = RD.font(20, .semibold)
+        title.textColor = RD.label
+        title.frame = NSRect(x: 20, y: size.height - 54, width: size.width - 40, height: 24)
+
+        let caption = NSTextField(labelWithString: url.lastPathComponent)
+        caption.font = RD.font(12, .medium)
+        caption.textColor = RD.secondaryLabel
+        caption.lineBreakMode = .byTruncatingMiddle
+        caption.frame = NSRect(x: 20, y: size.height - 74, width: size.width - 40, height: 16)
+
+        playerView.frame = NSRect(x: 12, y: 12, width: size.width - 24, height: size.height - 96)
         playerView.controlsStyle = .inline
         playerView.player = player
-        view = playerView
+
+        container.addSubview(playerView)
+        container.addSubview(eyebrow)
+        container.addSubview(title)
+        container.addSubview(caption)
+        view = container
+        applyChrome()
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        applyChrome()
+    }
+
+    private func applyChrome() {
+        view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            view.layer?.backgroundColor = RD.canvas.cgColor
+        }
     }
 
     override func viewDidAppear() {

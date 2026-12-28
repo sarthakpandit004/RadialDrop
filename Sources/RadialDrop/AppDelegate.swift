@@ -18,11 +18,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dragMonitor.onDragEnded = { [weak self] in
             self?.wheel.hideSoon()
         }
-        dragMonitor.start()
+        let dragReady = dragMonitor.start()
+        Onboarding.showIfNeeded(dragMonitorReady: dragReady)
 
         // Fires now with the saved value, and again whenever it changes in Settings.
         hotKeySubscription = Settings.shared.$hotKey.sink { [weak self] choice in
             self?.registerHotKey(choice)
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let files = urls.filter(\.isFileURL)
+        if !files.isEmpty {
+            wheel.showWithKeyboard(kind: .convert, files: files)
+            return
+        }
+        for url in urls { handleRadialDropURL(url) }
+    }
+
+    private func handleRadialDropURL(_ url: URL) {
+        guard url.scheme == "radialdrop" else { return }
+        switch url.host {
+        case "settings":
+            SettingsWindow.shared.show()
+            return
+        case "welcome":
+            Onboarding.show()
+            return
+        default:
+            break
+        }
+        let files = (try? FinderSelection.urls()) ?? []
+        guard !files.isEmpty else {
+            HUD.shared.finish("Select files in Finder first")
+            return
+        }
+        switch url.host {
+        case "recipe":
+            let name = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard let destination = SendReady.Destination(rawValue: name) else {
+                HUD.shared.finish("✕ Unknown recipe")
+                return
+            }
+            let action = WheelAction(title: destination.title, symbol: "envelope",
+                                     work: .eachFile { try await SendReady.prepare($0, for: destination) },
+                                     accepts: SendReady.accepts,
+                                     afterSuccess: destination == .email ? { SendReady.composeEmail(with: $0) } : nil)
+            ActionRunner.run(action, on: files, wheel: .edit)
+        case "zip":
+            ActionRunner.run(WheelAction(title: "ZIP", symbol: "archivebox", work: .allFiles { try await ArchiveTools.zip($0) }), on: files)
+        default:
+            wheel.showWithKeyboard(kind: .convert, files: files)
         }
     }
 
@@ -55,11 +101,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         SettingsWindow.shared.show()
     }
 
+    @objc private func openWelcome() {
+        Onboarding.show()
+    }
+
     // MARK: - Menu bar
 
     private func setUpMenuBarIcon() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "circle.circle", accessibilityDescription: "RadialDrop")
+        statusItem.button?.image = RD.menuBarIcon()
+        statusItem.button?.image?.accessibilityDescription = "RadialDrop"
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -79,6 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         let settingsItem = menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
+        let welcomeItem = menu.addItem(withTitle: "Welcome…", action: #selector(openWelcome), keyEquivalent: "")
+        welcomeItem.target = self
         menu.addItem(withTitle: "Quit RadialDrop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 }

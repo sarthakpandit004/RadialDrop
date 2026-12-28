@@ -138,8 +138,10 @@ enum MediaTools {
             let seconds = try await AVURLAsset(url: url).load(.duration).seconds
             if seconds.isFinite, seconds > 0 { return seconds }
         }
+        let staged = try FileAccess.stagedCopy(of: url)
+        defer { FileAccess.removeStaged(staged) }
         let output = try await ExternalTool.ffprobe.run([
-            "-show_entries", "format=duration", "-of", "csv=p=0", url.path,
+            "-show_entries", "format=duration", "-of", "csv=p=0", staged.path,
         ])
         guard let seconds = Double(output.trimmingCharacters(in: .whitespacesAndNewlines)), seconds > 0 else {
             throw ToolError("Couldn't read the length of \(url.lastPathComponent)")
@@ -180,14 +182,22 @@ enum MediaTools {
         guard let session = AVAssetExportSession(asset: asset, presetName: preset) else {
             throw ToolError("Can't export this file")
         }
-        session.outputURL = output
+        let temporary = SafeWrite.temporaryURL(near: output).appendingPathExtension(output.pathExtension)
+        session.outputURL = temporary
         session.outputFileType = fileType
         if let timeRange { session.timeRange = timeRange }
         await session.export()
 
         guard session.status == .completed else {
-            try? FileManager.default.removeItem(at: output)
+            SafeWrite.removeIfPresent(temporary)
+            if JobControl.shared.isCancelled { throw ToolError("Cancelled") }
             throw session.error ?? ToolError("Export failed")
+        }
+        do {
+            try SafeWrite.commit(temporary: temporary, to: output)
+        } catch {
+            SafeWrite.removeIfPresent(temporary)
+            throw error
         }
         return output
     }

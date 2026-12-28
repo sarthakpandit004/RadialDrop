@@ -1,6 +1,6 @@
 import AppKit
 
-enum WheelKind {
+enum WheelKind: Hashable {
     case convert   // Shift
     case edit      // Command
     case general   // Control
@@ -13,13 +13,7 @@ enum WheelKind {
         }
     }
 
-    var accentColor: NSColor {
-        switch self {
-        case .convert: return .systemOrange
-        case .edit: return .systemBlue
-        case .general: return .systemGreen
-        }
-    }
+    var accentColor: NSColor { RD.accent(for: self) }
 }
 
 /// Borderless panels refuse keyboard focus by default; keyboard mode needs it.
@@ -29,7 +23,7 @@ private final class WheelPanel: NSPanel {
 
 /// Owns the floating, see-through window that holds the wheel.
 final class WheelController {
-    static let size: CGFloat = 380
+    static let size: CGFloat = 460
 
     private lazy var panel: NSPanel = makePanel()
     private lazy var wheelView = WheelView(frame: NSRect(x: 0, y: 0, width: Self.size, height: Self.size))
@@ -42,8 +36,10 @@ final class WheelController {
     func show(kind: WheelKind, files: [URL], at point: NSPoint) {
         pendingHide?.cancel()
         configure(kind: kind, files: files)
-        if !panel.isVisible { position(at: point) }
+        let appearing = !panel.isVisible
+        if appearing { position(at: point) }
         panel.orderFrontRegardless()
+        if appearing { wheelView.playAppear() }
     }
 
     /// Keyboard mode: the wheel takes focus so it can receive arrow keys.
@@ -58,6 +54,7 @@ final class WheelController {
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(wheelView)
+        wheelView.playAppear()
     }
 
     /// Called when the mouse is released. The delay gives the drop
@@ -78,10 +75,10 @@ final class WheelController {
 
     private func configure(kind: WheelKind, files: [URL]) {
         let actions = ActionRegistry.actions(for: kind, files: files)
-        wheelView.configure(kind: kind, actions: actions, files: files)
+        wheelView.configure(kind: kind, actions: actions, files: files, hint: ActionRegistry.hint(for: kind, files: files), keyboardMode: isKeyboardMode)
         wheelView.onRun = { [weak self] action, files in
             self?.hide()
-            ActionRunner.run(action, on: files)
+            ActionRunner.run(action, on: files, wheel: kind)
         }
         wheelView.onSwitchKind = { [weak self] newKind in
             guard let self else { return }
@@ -113,7 +110,7 @@ final class WheelController {
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false
+        panel.hasShadow = true
         panel.level = .popUpMenu
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]

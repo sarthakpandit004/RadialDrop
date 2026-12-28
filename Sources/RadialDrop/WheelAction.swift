@@ -16,6 +16,10 @@ struct WheelAction {
     let work: Work
     /// Predicts the output size in bytes for one file, shown while hovering the slice.
     var estimate: (@Sendable (URL) async -> Int64?)? = nil
+    /// Mixed selections keep the slice and skip files this returns false for.
+    var accepts: (URL) -> Bool = { _ in true }
+    /// Runs on the main thread after a successful job, with the files that were written.
+    var afterSuccess: (([URL]) -> Void)? = nil
 }
 
 struct ToolError: LocalizedError {

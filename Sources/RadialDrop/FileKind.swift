@@ -6,13 +6,17 @@ enum FileKind {
 
     private static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "mkv", "webm", "avi"]
     private static let audioExtensions: Set<String> = ["mp3", "wav", "flac", "m4a", "ogg", "opus", "aac", "aiff", "aif"]
+    static let rawExtensions: Set<String> = ["dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "srw"]
+    static let officeExtensions: Set<String> = ["xls", "xlsx", "ppt", "pptx", "ods", "odp"]
 
     static func of(_ url: URL) -> FileKind {
         // Extensions first: macOS doesn't always know types like .mkv or .opus.
         let ext = url.pathExtension.lowercased()
         if videoExtensions.contains(ext) { return .video }
         if audioExtensions.contains(ext) { return .audio }
+        if rawExtensions.contains(ext) { return .image }
         if DocumentFormat(fileExtension: ext) != nil, ext != "pdf" { return .document }
+        if officeExtensions.contains(ext) { return .document }
 
         let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType
             ?? UTType(filenameExtension: ext)

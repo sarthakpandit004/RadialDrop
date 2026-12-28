@@ -11,13 +11,11 @@ struct BeautifyStyle {
     ]
 
     var background = 0
-    var padding = 0.10       // fraction of the image width
-    var cornerRadius = 0.02  // fraction of the image width
+    var padding = 0.10
+    var cornerRadius = 0.02
     var shadow = true
 }
 
-/// The finished picture. All sizes derive from `width`, so the same view renders
-/// both the small preview and the full-resolution export.
 struct BeautifyCanvas: View {
     let image: CGImage
     let style: BeautifyStyle
@@ -46,51 +44,58 @@ struct BeautifyEditor: View {
 
     @State private var style = BeautifyStyle()
 
-    /// Largest preview width that fits in 560 × 400.
     private var previewWidth: CGFloat {
         let heightPerWidth = CGFloat(image.height) / CGFloat(image.width)
         let totalAspect = (1 + 2 * style.padding) / (heightPerWidth + 2 * style.padding)
-        return min(560, 400 * totalAspect)
+        return min(520, 340 * totalAspect)
     }
 
     var body: some View {
-        VStack(spacing: 16) {
-            BeautifyCanvas(image: image, style: style, width: previewWidth)
-                .frame(height: 400)
+        RDScreen(eyebrow: "Edit", title: "Beautify", subtitle: url.lastPathComponent) {
+            VStack(spacing: 16) {
+                BeautifyCanvas(image: image, style: style, width: previewWidth)
+                    .frame(height: 340)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            HStack(spacing: 10) {
-                ForEach(BeautifyStyle.backgrounds.indices, id: \.self) { index in
-                    Circle()
-                        .fill(LinearGradient(colors: BeautifyStyle.backgrounds[index],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 26, height: 26)
-                        .overlay(Circle().stroke(Color.accentColor, lineWidth: style.background == index ? 3 : 0))
-                        .onTapGesture { style.background = index }
+                HStack(spacing: 10) {
+                    ForEach(BeautifyStyle.backgrounds.indices, id: \.self) { index in
+                        Circle()
+                            .fill(LinearGradient(colors: BeautifyStyle.backgrounds[index],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 24, height: 24)
+                            .overlay(Circle().stroke(Color.rdEmber, lineWidth: style.background == index ? 2 : 0))
+                            .onTapGesture { style.background = index }
+                    }
+                    Spacer()
+                    Toggle("Shadow", isOn: $style.shadow)
+                        .toggleStyle(.switch)
+                        .tint(.rdEmber)
                 }
-                Spacer()
-                Toggle("Shadow", isOn: $style.shadow)
-            }
 
-            HStack {
-                Text("Padding").frame(width: 60, alignment: .leading)
-                Slider(value: $style.padding, in: 0...0.3)
-                Text("Corners").frame(width: 60, alignment: .leading)
-                Slider(value: $style.cornerRadius, in: 0...0.08)
+                HStack {
+                    Text("Padding").font(.system(size: 12, weight: .medium)).frame(width: 60, alignment: .leading)
+                    Slider(value: $style.padding, in: 0...0.3)
+                    Text("Corners").font(.system(size: 12, weight: .medium)).frame(width: 60, alignment: .leading)
+                    Slider(value: $style.cornerRadius, in: 0...0.08)
+                }
             }
-
+        } footer: {
             HStack {
                 Spacer()
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)
-                Button("Save Copy", action: save).keyboardShortcut(.defaultAction)
+                Button("Save Copy", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.rdEmber)
             }
         }
-        .padding(20)
-        .frame(width: 600)
+        .tint(.rdEmber)
+        .frame(width: 600, height: 580)
     }
 
-    /// ImageRenderer turns a SwiftUI view into a bitmap: here, at the image's real resolution.
     @MainActor
     private func save() {
+        HUD.shared.showProgress("Beautifying…")
         let fullWidth = CGFloat(image.width) * (1 + 2 * style.padding)
         let renderer = ImageRenderer(content: BeautifyCanvas(image: image, style: style, width: fullWidth))
         renderer.scale = 1

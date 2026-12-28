@@ -10,14 +10,17 @@ import UniformTypeIdentifiers
 final class PhoneShareServer {
     let files: [URL]
     /// A random secret in every URL, so other people on the network can't guess the address.
-    private let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
+    private let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(24).lowercased()
+    let pin = String(format: "%04d", Int.random(in: 0...9999))
     private let queue = DispatchQueue(label: "RadialDrop.PhoneShare")
     private var listener: NWListener?
     private var didReportReady = false
+    private var completedDownloads = 0
 
     /// Called on the main thread.
     var onReady: ((URL) -> Void)?
     var onError: ((String) -> Void)?
+    var onDownload: ((Int, Int) -> Void)?
 
     init(files: [URL]) {
         self.files = files
@@ -73,7 +76,14 @@ final class PhoneShareServer {
             if let data { buffer.append(data) }
 
             if let end = buffer.range(of: Data("\r\n\r\n".utf8)) {
-                self.respond(to: String(decoding: buffer[..<end.lowerBound], as: UTF8.self), on: connection)
+                let header = String(decoding: buffer[..<end.lowerBound], as: UTF8.self)
+                let body = Data(buffer[end.upperBound...])
+                let needed = Self.contentLength(in: header)
+                if body.count < needed, !isComplete, error == nil {
+                    self.receiveRequest(on: connection, buffer: buffer)
+                } else {
+                    self.respond(to: header, body: body, on: connection)
+                }
             } else if isComplete || error != nil || buffer.count > 65_536 {
                 connection.cancel()
             } else {
@@ -82,21 +92,46 @@ final class PhoneShareServer {
         }
     }
 
-    private func respond(to request: String, on connection: NWConnection) {
-        // First line looks like: GET /abc123/f/0 HTTP/1.1
-        let parts = request.split(separator: "\r\n").first?.split(separator: " ") ?? []
-        guard parts.count >= 2, parts[0] == "GET" else {
-            return send(connection, status: "405 Method Not Allowed", contentType: "text/plain", body: Data("Not allowed".utf8))
+    private func respond(to request: String, body: Data, on connection: NWConnection) {
+        let lines = request.split(separator: "\r\n", omittingEmptySubsequences: false)
+        let parts = lines.first?.split(separator: " ") ?? []
+        guard parts.count >= 2 else {
+            return send(connection, status: "400 Bad Request", contentType: "text/plain", body: Data("Bad request".utf8))
         }
 
+        let method = String(parts[0])
         let path = String(parts[1])
         let home = "/\(token)/"
         let filePrefix = home + "f/"
+        let cookie = cookieValue(in: request)
+        let unlocked = cookie == pin
+
+        if method == "POST", path == home || path == "/\(token)" {
+            let submitted = pin(from: body) ?? pin(fromQuery: path)
+            if submitted == pin {
+                send(connection, status: "303 See Other", contentType: "text/plain", body: Data(),
+                     extraHeaders: "Location: \(home)\r\nSet-Cookie: rd=\(pin); Path=/\(token); HttpOnly\r\n")
+            } else {
+                send(connection, status: "200 OK", contentType: "text/html; charset=utf-8",
+                     body: Data(pinPage(error: "That PIN did not match.").utf8))
+            }
+            return
+        }
+
+        guard method == "GET" else {
+            return send(connection, status: "405 Method Not Allowed", contentType: "text/plain", body: Data("Not allowed".utf8))
+        }
 
         if path == home || path == "/\(token)" {
-            send(connection, status: "200 OK", contentType: "text/html; charset=utf-8", body: Data(downloadPage().utf8))
-        } else if path.hasPrefix(filePrefix), let index = Int(path.dropFirst(filePrefix.count)), files.indices.contains(index) {
+            if unlocked {
+                send(connection, status: "200 OK", contentType: "text/html; charset=utf-8", body: Data(downloadPage().utf8))
+            } else {
+                send(connection, status: "200 OK", contentType: "text/html; charset=utf-8", body: Data(pinPage(error: nil).utf8))
+            }
+        } else if unlocked, path.hasPrefix(filePrefix), let index = Int(path.dropFirst(filePrefix.count)), files.indices.contains(index) {
             sendFile(files[index], on: connection)
+        } else if path.hasPrefix(filePrefix) {
+            send(connection, status: "401 Unauthorized", contentType: "text/plain", body: Data("Enter the PIN first".utf8))
         } else {
             send(connection, status: "404 Not Found", contentType: "text/plain", body: Data("Not found".utf8))
         }
@@ -104,8 +139,8 @@ final class PhoneShareServer {
 
     // MARK: - Responses
 
-    private func send(_ connection: NWConnection, status: String, contentType: String, body: Data) {
-        let head = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+    private func send(_ connection: NWConnection, status: String, contentType: String, body: Data, extraHeaders: String = "") {
+        let head = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\n\(extraHeaders)Connection: close\r\n\r\n"
         connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
     }
 
@@ -138,6 +173,9 @@ final class PhoneShareServer {
         let chunk = handle.readData(ofLength: 1 << 20)
         if chunk.isEmpty {
             try? handle.close()
+            completedDownloads += 1
+            let done = completedDownloads
+            DispatchQueue.main.async { self.onDownload?(done, self.files.count) }
             connection.send(content: nil, contentContext: .finalMessage, isComplete: true,
                             completion: .contentProcessed { _ in connection.cancel() })
             return
@@ -149,6 +187,37 @@ final class PhoneShareServer {
             }
             self?.sendNextChunk(from: handle, on: connection)
         })
+    }
+
+    private func pinPage(error: String?) -> String {
+        """
+        <!doctype html>
+        <html><head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>RadialDrop</title>
+        <style>
+          :root { color-scheme: light dark; }
+          body { font-family: -apple-system, system-ui, sans-serif; background: #f4f0e8; color: #171412; margin: 0; padding: 28px 24px; }
+          h1 { font-size: 22px; margin: 0 0 8px; letter-spacing: -0.02em; }
+          p { color: #6b625a; }
+          input, button { font-size: 18px; padding: 10px 12px; border-radius: 10px; border: 0; }
+          input { background: #fff; }
+          button { background: #c76b3d; color: #fff; font-weight: 600; }
+          @media (prefers-color-scheme: dark) {
+            body { background: #171412; color: #f4f0ea; }
+            p { color: #b7aea4; }
+            input { background: #231f1c; color: #f4f0ea; }
+          }
+        </style></head><body>
+        <h1>RadialDrop</h1>
+        <p>Enter the PIN shown on the Mac.</p>
+        \(error.map { "<p>\(Self.escapeHTML($0))</p>" } ?? "")
+        <form method="POST">
+          <input name="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autofocus>
+          <button type="submit">Unlock</button>
+        </form>
+        </body></html>
+        """
     }
 
     private func downloadPage() -> String {
@@ -168,19 +237,56 @@ final class PhoneShareServer {
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>RadialDrop</title>
         <style>
-          body { font-family: -apple-system, system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 24px; }
-          h1 { font-size: 20px; margin: 0 0 4px; } p { color: #999; margin: 0 0 20px; font-size: 14px; }
-          .file { display: block; background: #222; border-radius: 14px; padding: 16px; margin-bottom: 12px;
-                  text-decoration: none; color: inherit; border: 1px solid #333; }
+          :root { color-scheme: light dark; }
+          body { font-family: -apple-system, system-ui, sans-serif; background: #f4f0e8; color: #171412; margin: 0; padding: 28px 24px; }
+          h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.02em; } p { color: #6b625a; margin: 0 0 20px; font-size: 14px; }
+          .file { display: block; background: #fffaf4; border-radius: 12px; padding: 16px; margin-bottom: 12px;
+                  text-decoration: none; color: inherit; border: 1px solid rgba(23,20,18,0.12); }
           .name { display: block; font-weight: 600; word-break: break-all; }
-          .size { display: block; color: #ff9f0a; margin-top: 6px; font-size: 14px; }
+          .size { display: block; color: #c76b3d; margin-top: 6px; font-size: 14px; }
+          @media (prefers-color-scheme: dark) {
+            body { background: #171412; color: #f4f0ea; }
+            p { color: #b7aea4; }
+            .file { background: #231f1c; border-color: #3a332e; }
+          }
         </style></head><body>
-        <h1>◎ RadialDrop</h1>
+        <h1>RadialDrop</h1>
         <p>\(files.count == 1 ? "1 file" : "\(files.count) files") shared from a Mac. Tap to download.</p>
         \(rows)
         </body></html>
         """
     }
+
+    private func cookieValue(in request: String) -> String? {
+        for line in request.split(separator: "\r\n") where line.lowercased().hasPrefix("cookie:") {
+            let cookies = line.dropFirst(7)
+            for part in cookies.split(separator: ";") {
+                let pair = part.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                if pair.count == 2, pair[0] == "rd" { return pair[1] }
+            }
+        }
+        return nil
+    }
+
+    private static func contentLength(in header: String) -> Int {
+        for line in header.split(separator: "\r\n") where line.lowercased().hasPrefix("content-length:") {
+            return Int(line.split(separator: ":").last?.trimmingCharacters(in: .whitespaces) ?? "") ?? 0
+        }
+        return 0
+    }
+
+    private func pin(from body: Data) -> String? {
+        let text = String(decoding: body, as: UTF8.self)
+        for pair in text.split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, parts[0] == "pin" {
+                return String(parts[1]).removingPercentEncoding ?? String(parts[1])
+            }
+        }
+        return nil
+    }
+
+    private func pin(fromQuery path: String) -> String? { nil }
 
     private static func escapeHTML(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;")

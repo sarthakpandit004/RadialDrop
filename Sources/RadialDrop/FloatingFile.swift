@@ -57,23 +57,24 @@ private final class FloatingFileView: NSView, NSDraggingSource {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        let background = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 14, yRadius: 14)
-        NSColor.windowBackgroundColor.withAlphaComponent(0.95).setFill()
+        let background = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 16, yRadius: 16)
+        RD.surface.setFill()
         background.fill()
-        NSColor.separatorColor.setStroke()
+        RD.hairline.setStroke()
+        background.lineWidth = 1
         background.stroke()
 
         NSWorkspace.shared.icon(forFile: files[0].path).draw(in: iconRect)
 
         if files.count > 1 {
             let badge = NSRect(x: iconRect.maxX - 14, y: iconRect.maxY - 14, width: 22, height: 22)
-            NSColor.systemRed.setFill()
+            RD.ember.setFill()
             NSBezierPath(ovalIn: badge).fill()
             drawText("\(files.count)", in: badge.offsetBy(dx: 0, dy: -4), size: 11, weight: .bold, color: .white)
         }
 
         let name = files.count == 1 ? files[0].lastPathComponent : "\(files.count) files"
-        drawText(name, in: NSRect(x: 6, y: 12, width: bounds.width - 12, height: 18), size: 11, weight: .medium, color: .labelColor)
+        drawText(name, in: NSRect(x: 6, y: 12, width: bounds.width - 12, height: 18), size: 11, weight: .medium, color: RD.label)
 
         let closeConfig = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
             .applying(.init(hierarchicalColor: .secondaryLabelColor))

@@ -27,7 +27,9 @@ enum VisionTools {
         let text = try text(in: ImageTools.uprightImage(url, scale: 1).image)
         guard !text.isEmpty else { throw ToolError("No text found in \(url.lastPathComponent)") }
         let output = FileNamer.output(for: url, ext: "txt")
-        try text.write(to: output, atomically: true, encoding: .utf8)
+        let temporary = SafeWrite.temporaryURL(near: output)
+        try text.write(to: temporary, atomically: true, encoding: .utf8)
+        try SafeWrite.commit(temporary: temporary, to: output)
         return [output]
     }
 

@@ -24,15 +24,12 @@ struct CropEditor: View {
     let close: () -> Void
 
     @State private var ratio: Ratio = .square
-    @State private var size: CGFloat = 1                    // 1 = biggest crop that fits
-    @State private var center = CGPoint(x: 0.5, y: 0.5)     // 0...1 across the image
+    @State private var size: CGFloat = 1
+    @State private var center = CGPoint(x: 0.5, y: 0.5)
     @State private var dragStartCenter: CGPoint?
 
     private var imageSize: CGSize { CGSize(width: image.width, height: image.height) }
-    private var displayScale: CGFloat { min(640 / imageSize.width, 440 / imageSize.height) }
-    private var displaySize: CGSize { CGSize(width: imageSize.width * displayScale, height: imageSize.height * displayScale) }
 
-    /// The crop in image pixels, origin top-left (the same convention as CGImage.cropping).
     private var cropRect: CGRect {
         let aspect = ratio.value(original: imageSize.width / imageSize.height)
         let width = min(imageSize.width, imageSize.height * aspect) * size
@@ -45,43 +42,60 @@ struct CropEditor: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
-            Picker("Aspect ratio", selection: $ratio) {
-                ForEach(Ratio.allCases) { Text($0.rawValue).tag($0) }
+        RDScreen(eyebrow: "Edit", title: "Crop", subtitle: url.lastPathComponent) {
+            VStack(spacing: 14) {
+                Picker("Aspect ratio", selection: $ratio) {
+                    ForEach(Ratio.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                GeometryReader { geo in
+                    let scale = min(geo.size.width / imageSize.width, geo.size.height / imageSize.height)
+                    let displaySize = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .frame(width: displaySize.width, height: displaySize.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay { cropOverlay(displaySize: displaySize, scale: scale) }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(Color.rdHairline, lineWidth: 1)
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(minHeight: 280)
+
+                HStack {
+                    Text("Size").font(.system(size: 12, weight: .medium))
+                    Slider(value: $size, in: 0.2...1)
+                    Text("\(Int(cropRect.width)) × \(Int(cropRect.height))")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 110, alignment: .trailing)
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-
-            Image(decorative: image, scale: 1)
-                .resizable()
-                .frame(width: displaySize.width, height: displaySize.height)
-                .overlay { cropOverlay }
-
+        } footer: {
             HStack {
-                Text("Size")
-                Slider(value: $size, in: 0.2...1)
-                Text("\(Int(cropRect.width)) × \(Int(cropRect.height))")
-                    .monospacedDigit()
+                Text("Drag the box to move it")
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .frame(width: 110, alignment: .trailing)
-            }
-
-            HStack {
-                Text("Drag the box to move it").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)
-                Button("Save Copy", action: save).keyboardShortcut(.defaultAction)
+                Button("Save Copy", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.rdEmber)
             }
         }
-        .padding(20)
-        .frame(minWidth: 520)
+        .tint(.rdEmber)
+        .frame(width: 640, height: 620)
     }
 
-    /// Dims everything outside the crop box. Even-odd fill = "full rect minus the box".
-    private var cropOverlay: some View {
+    private func cropOverlay(displaySize: CGSize, scale: CGFloat) -> some View {
         let rect = cropRect
-        let shown = CGRect(x: rect.minX * displayScale, y: rect.minY * displayScale,
-                           width: rect.width * displayScale, height: rect.height * displayScale)
+        let shown = CGRect(x: rect.minX * scale, y: rect.minY * scale,
+                           width: rect.width * scale, height: rect.height * scale)
         return ZStack {
             Path { path in
                 path.addRect(CGRect(origin: .zero, size: displaySize))
@@ -89,7 +103,7 @@ struct CropEditor: View {
             }
             .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
 
-            Path { $0.addRect(shown) }.stroke(Color.white, lineWidth: 2)
+            Path { $0.addRect(shown) }.stroke(Color.white, lineWidth: 1.5)
         }
         .contentShape(Rectangle())
         .gesture(
